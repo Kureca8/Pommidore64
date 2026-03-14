@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Pommidore64</title>
+<link rel="icon" href="favicon.ico">
+<style>
+* { margin:0; padding:0; box-sizing:border-box; }
+html,body {
+  background:#000;
+  display:flex; align-items:center; justify-content:center;
+  min-height:100vh; overflow:hidden;
+}
+canvas {
+  display:block;
+  image-rendering:pixelated;
+  cursor:default;
+}
+#file-btn { display:none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<input type="file" id="file-btn" accept=".obj">
+
+<script>
+
+var FW=520, FH=214, SCALE=2;
+var RW=320;
+var RH=200;
+var CW=60;
+var CPX=RW;
+var CPAD=5;
+var CBTN_W=CW-CPAD*2;
+var CBTN_X=CPX+CPAD;
+
+var CBTN_OPEN_Y =108;
+var CBTN_RIMG_Y =122;
+var CBTN_H      =10;
+
+var canvas = document.getElementById('c');
+canvas.width  = FW;
+canvas.height = FH;
+canvas.style.width  = (FW*SCALE)+'px';
+canvas.style.height = (FH*SCALE)+'px';
+
+var ctx = canvas.getContext('2d');
+var moduleReady = false;
+
+function canvasCoords(e) {
+  var r = canvas.getBoundingClientRect();
+  var scaleX = FW / r.width;
+  var scaleY = FH / r.height;
+  return {
+    x: Math.floor((e.clientX - r.left) * scaleX),
+    y: Math.floor((e.clientY - r.top)  * scaleY)
+  };
+}
+
+function doRenderImage() {
+	var ptr = Module.ccall('get_fb','number',[],[]);
+	var src = new Uint32Array(Module.HEAPU8.buffer, ptr, FW * FH);
+	var off = ctx.createImageData(RW, RH);
+	for (var y = 0; y < RH; y++) {
+		for (var x = 0; x < RW; x++) {
+			var argb = src[y * FW + x];
+			var i = (y * RW + x) * 4;
+			off.data[i + 0] = (argb >> 16) & 0xff;
+			off.data[i + 1] = (argb >> 8) & 0xff;
+			off.data[i + 2] = (argb) & 0xff;
+			off.data[i + 3] = 0xff;
+		}
+	}
+	var tmp = document.createElement('canvas');
+	tmp.width = RW; tmp.height = RH;
+	tmp.getContext('2d').putImageData(off, 0, 0);
+	var a = document.createElement('a');
+	a.download = 'render.png';
+	a.href = tmp.toDataURL('image/png');
+	a.click();
+}
+
+canvas.addEventListener('mousedown', function(e) {
+  e.preventDefault();
+  var p = canvasCoords(e);
+  if (!moduleReady) return;
+
+  if (Module.ccall('is_open_btn','number',['number','number'],[p.x,p.y])) {
+    document.getElementById('file-btn').click();
+    return;
+  }
+  if (Module.ccall('is_render_btn','number',['number','number'],[p.x,p.y])) {
+    doRenderImage();
+    return;
+  }
+
+  Module.ccall('on_mousedown','null',['number','number','number'],[p.x,p.y,e.button]);
+  if (Module.ccall('get_cam_drag','number',[],[]))
+    canvas.requestPointerLock();
+});
+
+canvas.addEventListener('contextmenu', function(e){ e.preventDefault(); });
+
+window.addEventListener('mousemove', function(e) {
+  if (!moduleReady) return;
+  if (document.pointerLockElement === canvas) {
+    Module.ccall('on_mousedelta','null',['number','number'],[e.movementX, e.movementY]);
+  } else {
+    var p = canvasCoords(e);
+    Module.ccall('on_mousemove','null',['number','number'],[p.x,p.y]);
+  }
+});
+
+window.addEventListener('mouseup', function(e) {
+  if (!moduleReady) return;
+  var p = canvasCoords(e);
+  Module.ccall('on_mouseup','null',['number','number','number'],[p.x,p.y,e.button]);
+  if (document.pointerLockElement === canvas) document.exitPointerLock();
+});
+
+canvas.addEventListener('wheel', function(e) {
+  e.preventDefault();
+  if (!moduleReady) return;
+  var p = canvasCoords(e);
+  if (p.x >= CPX+CW) {
+    Module.ccall('on_scroll_color','null',['number'],[e.deltaY>0?-1:1]);
+  } else if (p.x < RW) {
+    Module.ccall('on_wheel','null',['number'],[e.deltaY>0?1:-1]);
+  }
+}, {passive:false});
+
+window.addEventListener('keydown', function(e) {
+  if (!moduleReady) return;
+  if (e.key==='o'||e.key==='O') document.getElementById('file-btn').click();
+});
+
+document.getElementById('file-btn').addEventListener('change', function() {
+  var file = this.files[0]; if (!file) return;
+  var reader = new FileReader();
+  reader.onload = function(ev) {
+    if (!moduleReady) return;
+    var bytes = new TextEncoder().encode(ev.target.result);
+    var buf = Module._malloc(bytes.length);
+    Module.HEAPU8.set(bytes, buf);
+    Module.ccall('load_obj_data','null',['number','number'],[buf, bytes.length]);
+    Module._free(buf);
+    var name = file.name.replace(/\.obj$/i,'').toUpperCase().substring(0,12);
+    var nb = new TextEncoder().encode(name+'\0');
+    var np = Module._malloc(nb.length);
+    Module.HEAPU8.set(nb, np);
+    Module.ccall('set_filename','null',['number'],[np]);
+    Module._free(np);
+  };
+  reader.readAsText(file);
+});
+
+var imgData = ctx.createImageData(FW, FH);
+
+var Module = {
+  onRuntimeInitialized: function() {
+    moduleReady = true;
+    requestAnimationFrame(paint);
+  },
+  canvas: (function(){
+    var c=document.createElement('canvas');
+    c.width=FW; c.height=FH; return c;
+  })()
+};
+
+function paint() {
+  if (!moduleReady) { requestAnimationFrame(paint); return; }
+  var ptr = Module.ccall('get_fb','number',[],[]);
+  var src = new Uint32Array(Module.HEAPU8.buffer, ptr, FW*FH);
+  var dst = imgData.data;
+  for (var i=0; i<FW*FH; i++) {
+    var argb = src[i];
+    dst[i*4+0] = (argb>>16)&0xff;
+    dst[i*4+1] = (argb>>8) &0xff;
+    dst[i*4+2] = (argb)    &0xff;
+    dst[i*4+3] = 0xff;
+  }
+  ctx.putImageData(imgData, 0, 0);
+  requestAnimationFrame(paint);
+}
+</script>
+<script src="viewer.js"></script>
+</body>
+</html>
