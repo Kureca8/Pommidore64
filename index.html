@@ -14,13 +14,16 @@ html,body {
 canvas {
   display:block;
   image-rendering:pixelated;
+  image-rendering:crisp-edges;
   cursor:default;
 }
 #file-btn { display:none; }
+#sdl-canvas { display:none; position:absolute; pointer-events:none; }
 </style>
 </head>
 <body>
 <canvas id="c"></canvas>
+<canvas id="sdl-canvas"></canvas>
 <input type="file" id="file-btn" accept=".obj">
 
 <script>
@@ -44,6 +47,12 @@ canvas.height = FH;
 canvas.style.width  = (FW*SCALE)+'px';
 canvas.style.height = (FH*SCALE)+'px';
 
+var sdlCanvas = document.getElementById('sdl-canvas');
+sdlCanvas.width  = FW;
+sdlCanvas.height = FH;
+sdlCanvas.style.width  = FW+'px';
+sdlCanvas.style.height = FH+'px';
+
 var ctx = canvas.getContext('2d');
 var moduleReady = false;
 
@@ -58,26 +67,26 @@ function canvasCoords(e) {
 }
 
 function doRenderImage() {
-	var ptr = Module.ccall('get_fb','number',[],[]);
-	var src = new Uint32Array(Module.HEAPU8.buffer, ptr, FW * FH);
-	var off = ctx.createImageData(RW, RH);
-	for (var y = 0; y < RH; y++) {
-		for (var x = 0; x < RW; x++) {
-			var argb = src[y * FW + x];
-			var i = (y * RW + x) * 4;
-			off.data[i + 0] = (argb >> 16) & 0xff;
-			off.data[i + 1] = (argb >> 8) & 0xff;
-			off.data[i + 2] = (argb) & 0xff;
-			off.data[i + 3] = 0xff;
-		}
-	}
-	var tmp = document.createElement('canvas');
-	tmp.width = RW; tmp.height = RH;
-	tmp.getContext('2d').putImageData(off, 0, 0);
-	var a = document.createElement('a');
-	a.download = 'render.png';
-	a.href = tmp.toDataURL('image/png');
-	a.click();
+  var ptr = Module.ccall('get_fb','number',[],[]);
+  var src = new Uint32Array(Module.HEAPU8.buffer, ptr, FW * FH);
+  var off = ctx.createImageData(RW, RH);
+  for (var y = 0; y < RH; y++) {
+    for (var x = 0; x < RW; x++) {
+      var argb = src[y * FW + x];
+      var i = (y * RW + x) * 4;
+      off.data[i + 0] = (argb >> 16) & 0xff;
+      off.data[i + 1] = (argb >> 8) & 0xff;
+      off.data[i + 2] = (argb) & 0xff;
+      off.data[i + 3] = 0xff;
+    }
+  }
+  var tmp = document.createElement('canvas');
+  tmp.width = RW; tmp.height = RH;
+  tmp.getContext('2d').putImageData(off, 0, 0);
+  var a = document.createElement('a');
+  a.download = 'render.png';
+  a.href = tmp.toDataURL('image/png');
+  a.click();
 }
 
 canvas.addEventListener('mousedown', function(e) {
@@ -161,10 +170,15 @@ var Module = {
     moduleReady = true;
     requestAnimationFrame(paint);
   },
-  canvas: (function(){
-    var c=document.createElement('canvas');
-    c.width=FW; c.height=FH; return c;
-  })()
+  canvas: sdlCanvas,
+  noInitialRun: false,
+  arguments: [],
+  preRun: [],
+  postRun: [],
+  print: function(){},
+  printErr: function(){},
+  setStatus: function(){},
+  resizeCanvas: false
 };
 
 function paint() {
